@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rustagon</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Rustagon</h1>
+  <div>
+    <button id="start-all" class="primary">Iniciar todo</button>
+    <button id="stop-all">Detener todo</button>
+    <button id="terminal">Terminal</button>
+  </div>
+</header>
+<p id="error" role="alert" hidden></p>
+<section id="services"></section>
+<section>
+  <div class="title">
+    <h2>Proyectos</h2>
+    <div>
+      <button id="hosts" hidden>Registrar dominios .test</button>
+      <button id="www">Abrir carpeta www</button>
+    </div>
+  </div>
+  <ul id="projects"></ul>
+</section>
+<section>
+  <div class="title">
+    <h2>Logs</h2>
+    <select id="log-name">
+      <option value="nginx">Nginx errores</option>
+      <option value="access">Nginx accesos</option>
+      <option value="php">PHP</option>
+      <option value="mysql">MySQL</option>
+    </select>
+  </div>
+  <pre id="log"></pre>
+</section>
+<footer id="root"></footer>
+<script src="main.js"></script>
+</body>
+</html>

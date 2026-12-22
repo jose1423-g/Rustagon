@@ -1,0 +1,279 @@
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
+use rustagon_core::layout::Layout;
+use rustagon_core::projects::{self, Project};
+use rustagon_core::services::{self, Manager as Services, Service};
+use rustagon_core::{hide_window, hosts};
+use serde::Serialize;
+use std::process::Command;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+
+struct App {
+    layout: Layout,
+    services: Mutex<Services>,
+}
+
+#[derive(Serialize)]
+struct Status {
+    root: String,
+    nginx: bool,
+    php: bool,
+    mysql: bool,
+    nginx_versions: Vec<String>,
+    php_versions: Vec<String>,
+    mysql_versions: Vec<String>,
+    php_version: Option<String>,
+    projects: Vec<Project>,
+    http_port: u16,
+    hosts_synced: bool,
+}
+
+const ALL: [Service; 3] = [Service::Php, Service::Nginx, Service::Mysql];
+
+fn domains(layout: &Layout) -> Vec<String> {
+    projects::scan(layout).into_iter().map(|p| p.domain).collect()
+}
+
+fn start_all_services(app: &App) -> Result<(), String> {
+    let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    let errors: Vec<String> = ALL.iter().filter_map(|&s| m.start(&app.layout, s).err()).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
+fn stop_all_services(app: &App) -> Result<(), String> {
+    let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    let errors: Vec<String> = ALL.iter().filter_map(|&s| m.stop(&app.layout, s).err()).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
+// Los comandos son `async` para no congelar la ventana mientras arrancan los servicios.
+
+#[tauri::command(async)]
+fn status(app: State<'_, App>) -> Result<Status, String> {
+    let l = &app.layout;
+    let s = l.settings();
+    // Si hay un arranque en curso, esta consulta espera a que termine.
+    let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    let php_versions = l.versions("php", &services::php_marker());
+    Ok(Status {
+        root: l.root.display().to_string(),
+        nginx: m.running(Service::Nginx),
+        php: m.running(Service::Php),
+        mysql: m.running(Service::Mysql),
+        nginx_versions: l.versions("nginx", &services::nginx_marker()),
+        mysql_versions: l.versions("mysql", &services::mysql_marker()),
+        php_version: s.php_version.filter(|v| php_versions.contains(v)).or_else(|| php_versions.first().cloned()),
+        php_versions,
+        projects: projects::scan(l),
+        http_port: s.http_port,
+        hosts_synced: hosts::is_synced(&domains(l)),
+    })
+}
+
+#[tauri::command(async)]
+fn toggle(app: State<'_, App>, service: Service, on: bool) -> Result<(), String> {
+    let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    if on { m.start(&app.layout, service) } else { m.stop(&app.layout, service) }
+}
+
+#[tauri::command(async)]
+fn start_all(app: State<'_, App>) -> Result<(), String> {
+    start_all_services(&app)
+}
+
+#[tauri::command(async)]
+fn stop_all(app: State<'_, App>) -> Result<(), String> {
+    stop_all_services(&app)
+}
+
+#[tauri::command(async)]
+fn set_php(app: State<'_, App>, version: String) -> Result<(), String> {
+    let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    let was_on = m.running(Service::Php);
+    m.stop(&app.layout, Service::Php)?;
+    let mut s = app.layout.settings();
+    s.php_version = Some(version);
+    app.layout.save_settings(&s).map_err(|e| e.to_string())?;
+    if was_on {
+        m.start(&app.layout, Service::Php)?;
+    }
+    Ok(())
+}
+
+/// Relanza este mismo ejecutable con permisos de administrador solo para tocar hosts.
+#[tauri::command(async)]
+fn apply_hosts(app: State<'_, App>) -> Result<(), String> {
+    if cfg!(not(windows)) {
+        return hosts::sync(&domains(&app.layout)).map_err(|e| e.to_string());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $p = Start-Process -FilePath '{}' -ArgumentList '--sync-hosts' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+        exe.display().to_string().replace('\'', "''")
+    );
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    hide_window(&mut cmd);
+    let ok = cmd.status().map_err(|e| e.to_string())?.success();
+    if ok { Ok(()) } else { Err("No se actualizó el archivo hosts (permiso denegado o bloqueado por el antivirus)".into()) }
+}
+
+#[tauri::command(async)]
+fn read_log(app: State<'_, App>, name: String) -> Result<String, String> {
+    let file = match name.as_str() {
+        "nginx" => "nginx-error.log",
+        "access" => "nginx-access.log",
+        "php" => "php.log",
+        "mysql" => "mysql-error.log",
+        _ => return Err("Log desconocido".into()),
+    };
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(app.layout.logs().join(file)) else {
+        return Ok(String::new());
+    };
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(16 * 1024))).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[tauri::command(async)]
+fn open_project(app: State<'_, App>, name: String) -> Result<(), String> {
+    let p = projects::scan(&app.layout).into_iter().find(|p| p.name == name).ok_or("No existe el proyecto")?;
+    let port = app.layout.settings().http_port;
+    let suffix = if port == 80 { String::new() } else { format!(":{port}") };
+    open::that(format!("http://{}{suffix}", p.domain)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn open_www(app: State<'_, App>) -> Result<(), String> {
+    open::that(app.layout.www()).map_err(|e| e.to_string())
+}
+
+/// Terminal con PHP, Composer, Node y MySQL en el PATH.
+#[tauri::command(async)]
+fn terminal(app: State<'_, App>) -> Result<(), String> {
+    let l = &app.layout;
+    let mut dirs = Vec::new();
+    let s = l.settings();
+    let php = l.versions("php", &services::php_marker());
+    if let Some(v) = s.php_version.filter(|v| php.contains(v)).or_else(|| php.first().cloned()) {
+        dirs.push(l.bin("php").join(v));
+    }
+    if let Some(v) = l.versions("mysql", &services::mysql_marker()).first() {
+        dirs.push(l.bin("mysql").join(v).join("bin"));
+    }
+    dirs.push(l.bin("composer"));
+    if let Some(v) = l.versions("node", &rustagon_core::layout::exe("node")).first() {
+        dirs.push(l.bin("node").join(v));
+    }
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    let path = std::env::join_paths(dirs).map_err(|e| e.to_string())?;
+
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.arg("/K");
+        c
+    } else {
+        Command::new("x-terminal-emulator")
+    };
+    cmd.env("PATH", path).current_dir(l.www());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn root() -> std::path::PathBuf {
+    std::env::var_os("RUSTAGON_ROOT")
+        .map(Into::into)
+        .or_else(|| std::env::current_exe().ok()?.parent().map(Into::into))
+        .unwrap_or_else(|| ".".into())
+}
+
+fn main() {
+    let layout = Layout::new(root());
+    // Modo elevado: actualiza hosts y termina, sin abrir ventana.
+    if std::env::args().any(|a| a == "--sync-hosts") {
+        std::process::exit(match hosts::sync(&domains(&layout)) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        });
+    }
+    let _ = layout.ensure();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .manage(App { layout, services: Mutex::default() })
+        .setup(|app| {
+            let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &item("show", "Abrir Rustagon")?,
+                    &item("start", "Iniciar todo")?,
+                    &item("stop", "Detener todo")?,
+                    &item("quit", "Salir")?,
+                ],
+            )?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().cloned().ok_or("sin icono")?)
+                .tooltip("Rustagon")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    let app = app.clone();
+                    let id = event.id().as_ref().to_string();
+                    if id == "show" {
+                        return show(&app);
+                    }
+                    std::thread::spawn(move || {
+                        let state = app.state::<App>();
+                        let result = match id.as_str() {
+                            "start" => start_all_services(&state),
+                            _ => stop_all_services(&state),
+                        };
+                        // Si algo falla, se muestra la ventana; no salimos dejando MySQL abierto.
+                        match (id.as_str(), result) {
+                            ("quit", Ok(())) => app.exit(0),
+                            (_, Err(_)) => show(&app),
+                            _ => {}
+                        }
+                    });
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        // Cerrar la ventana la manda a la bandeja; se sale desde el menú del icono.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            status, toggle, start_all, stop_all, set_php, apply_hosts, read_log, open_project, open_www, terminal
+        ])
+        .run(tauri::generate_context!())
+        .expect("error al iniciar Rustagon");
+}
