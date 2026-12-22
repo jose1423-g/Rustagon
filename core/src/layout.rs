@@ -10,13 +10,14 @@ pub struct Settings {
     pub php_version: Option<String>,
     pub http_port: u16,
     pub mysql_port: u16,
+    pub postgres_port: u16,
     pub php_port: u16,
     pub php_workers: u16,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { php_version: None, http_port: 80, mysql_port: 3306, php_port: 9100, php_workers: 4 }
+        Self { php_version: None, http_port: 80, mysql_port: 3306, postgres_port: 5432, php_port: 9100, php_workers: 4 }
     }
 }
 
@@ -36,7 +37,7 @@ impl Layout {
     pub fn logs(&self) -> PathBuf { self.root.join("logs") }
 
     pub fn ensure(&self) -> io::Result<()> {
-        for dir in ["www", "bin/nginx", "bin/php", "bin/mysql", "bin/composer", "bin/node", "data", "logs"] {
+        for dir in ["www", "bin/nginx", "bin/php", "bin/mysql", "bin/pgsql", "bin/composer", "bin/node", "data", "logs"] {
             fs::create_dir_all(self.root.join(dir))?;
         }
         Ok(())

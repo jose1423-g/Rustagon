@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const NAMES = { nginx: "Nginx", php: "PHP", mysql: "MySQL / MariaDB" };
+const NAMES = { nginx: "Nginx", php: "PHP", mysql: "MySQL", postgres: "PostgreSQL" };
 let busy = false;
 let last = "";
 
@@ -38,7 +38,7 @@ function serviceRow(key, s) {
       ...versions.map((v) => el("option", { value: v, textContent: v, selected: v === s.php_version })));
   } else {
     const current = key === "php" ? s.php_version : versions[0];
-    version = el("small", { textContent: current || `falta en bin/${key}` });
+    version = el("small", { textContent: current || "no instalado" });
   }
   const button = el("button", {
     textContent: on ? "Detener" : "Iniciar",

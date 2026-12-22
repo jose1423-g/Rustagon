@@ -1,0 +1,56 @@
+[Setup]
+AppId={{7E2C1B7A-5B0E-4B7E-9C57-8C0B5B0F3A21}
+AppName=Rustagon
+AppVersion=0.2.0
+DefaultDirName={sd}\rustagon
+DisableDirPage=no
+DefaultGroupName=Rustagon
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..\dist
+OutputBaseFilename=Rustagon-Setup
+SetupIconFile=..\app\icons\icon.ico
+UninstallDisplayIcon={app}\rustagon.exe
+Compression=lzma2
+SolidCompression=yes
+
+[Tasks]
+Name: desktopicon; Description: "Crear icono en el escritorio"
+
+[Dirs]
+; MySQL, PostgreSQL y la app escriben aquí sin ser administrador.
+Name: "{app}"; Permissions: users-modify
+
+[Files]
+Source: "..\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\target\release\rustagon.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Rustagon"; Filename: "{app}\rustagon.exe"
+Name: "{autodesktop}\Rustagon"; Filename: "{app}\rustagon.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\redist\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Instalando Visual C++..."
+; PostgreSQL se niega a correr como administrador: se abre con el usuario normal.
+Filename: "{app}\rustagon.exe"; Description: "Abrir Rustagon"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM rustagon.exe"; Flags: runhidden; RunOnceId: "app"
+Filename: "{app}\rustagon.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: "services"
+
+[Code]
+// Al actualizar, cerrar la app y los servicios para que no haya archivos en uso.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  // versions.json solo existe en versiones que ya entienden --stop
+  if FileExists(ExpandConstant('{app}\versions.json')) then
+  begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM rustagon.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Exec(ExpandConstant('{app}\rustagon.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
+end;

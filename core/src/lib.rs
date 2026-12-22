@@ -1,6 +1,7 @@
 pub mod config;
 pub mod hosts;
 pub mod layout;
+pub mod procs;
 pub mod projects;
 pub mod services;
 

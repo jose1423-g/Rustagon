@@ -1,6 +1,6 @@
 //! Arranque y parada de Nginx, PHP (FastCGI) y MySQL/MariaDB.
 use crate::layout::{exe, slashes, Layout};
-use crate::{config, hide_window, projects};
+use crate::{config, hide_window, procs, projects};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -15,6 +15,19 @@ pub enum Service {
     Nginx,
     Php,
     Mysql,
+    Postgres,
+}
+
+impl Service {
+    /// Carpeta dentro de bin/ y nombre del proceso.
+    fn process(self) -> (&'static str, &'static str) {
+        match self {
+            Service::Nginx => ("nginx", "nginx"),
+            Service::Php => ("php", "php-cgi"),
+            Service::Mysql => ("mysql", "mysqld"),
+            Service::Postgres => ("pgsql", "postgres"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -22,6 +35,7 @@ pub struct Manager {
     nginx: Vec<Child>,
     php: Vec<Child>,
     mysql: Vec<Child>,
+    postgres: Vec<Child>,
 }
 
 type Res<T = ()> = Result<T, String>;
@@ -107,10 +121,12 @@ fn pick(layout: &Layout, tool: &str, marker: &str, chosen: Option<&str>) -> Res<
 pub fn php_marker() -> String { exe("php-cgi") }
 pub fn nginx_marker() -> String { exe("nginx") }
 pub fn mysql_marker() -> String { format!("bin/{}", exe("mysqld")) }
+pub fn postgres_marker() -> String { format!("bin/{}", exe("postgres")) }
 
 impl Manager {
-    pub fn running(&mut self, s: Service) -> bool {
-        alive(self.children(s))
+    pub fn running(&mut self, layout: &Layout, s: Service) -> bool {
+        let (tool, process) = s.process();
+        alive(self.children(s)) || procs::any(&layout.bin(tool), process)
     }
 
     fn children(&mut self, s: Service) -> &mut Vec<Child> {
@@ -118,11 +134,12 @@ impl Manager {
             Service::Nginx => &mut self.nginx,
             Service::Php => &mut self.php,
             Service::Mysql => &mut self.mysql,
+            Service::Postgres => &mut self.postgres,
         }
     }
 
     pub fn start(&mut self, layout: &Layout, s: Service) -> Res {
-        if self.running(s) {
+        if self.running(layout, s) {
             return Ok(());
         }
         ctx(layout.ensure(), "No se pudieron crear las carpetas")?;
@@ -130,40 +147,81 @@ impl Manager {
             Service::Nginx => self.start_nginx(layout),
             Service::Php => self.start_php(layout),
             Service::Mysql => self.start_mysql(layout),
+            Service::Postgres => self.start_postgres(layout),
         }
     }
 
+    /// Primero intenta un cierre ordenado y después elimina lo que haya quedado.
     pub fn stop(&mut self, layout: &Layout, s: Service) -> Res {
-        if !self.running(s) {
+        if !self.running(layout, s) {
             return Ok(());
         }
-        match s {
-            // Matar solo al proceso maestro dejaría vivos a los workers.
+        // Un fallo aquí no importa: abajo se fuerza el cierre.
+        let _ = self.stop_gracefully(layout, s);
+        kill_all(self.children(s));
+        let (tool, process) = s.process();
+        if procs::kill(&layout.bin(tool), process) {
+            Ok(())
+        } else {
+            Err(format!("No se pudo cerrar {process}; si se abrió como administrador, ciérralo desde el Administrador de tareas"))
+        }
+    }
+
+    fn stop_gracefully(&mut self, layout: &Layout, s: Service) -> Res {
+        let settings = layout.settings();
+        let (mut cmd, limit) = match s {
+            // php-cgi no tiene orden de apagado.
+            Service::Php => return Ok(()),
             Service::Nginx => {
                 let dir = pick(layout, "nginx", &nginx_marker(), None)?;
                 let mut cmd = nginx_cmd(layout, &dir);
                 cmd.args(["-s", "stop"]);
-                hide_window(&mut cmd);
-                let out = ctx(cmd.output(), "No se pudo detener Nginx")?;
-                if !wait_exit(&mut self.nginx, Duration::from_secs(5)) {
-                    return Err(format!("Nginx no se detuvo: {}", String::from_utf8_lossy(&out.stderr).trim()));
-                }
+                (cmd, 5)
             }
-            Service::Php => kill_all(&mut self.php),
-            // Cierre ordenado para no corromper las tablas.
             Service::Mysql => {
                 let dir = pick(layout, "mysql", &mysql_marker(), None)?;
-                let port = format!("--port={}", layout.settings().mysql_port);
+                let port = format!("--port={}", settings.mysql_port);
                 let mut cmd = Command::new(dir.join("bin").join(exe("mysqladmin")));
-                cmd.args(["--protocol=tcp", "--host=127.0.0.1", &port, "-u", "root", "shutdown"]);
-                hide_window(&mut cmd);
-                let _ = cmd.output();
-                if !wait_exit(&mut self.mysql, Duration::from_secs(20)) {
-                    return Err("MySQL no se detuvo (¿root tiene contraseña?). Ciérralo con mysqladmin -u root -p shutdown".into());
-                }
+                cmd.args(["--protocol=tcp", "--host=127.0.0.1", &port, "-u", "root", "--connect-timeout=3", "shutdown"]);
+                (cmd, 15)
             }
+            Service::Postgres => {
+                let dir = pick(layout, "pgsql", &postgres_marker(), None)?;
+                let mut cmd = Command::new(dir.join("bin").join(exe("pg_ctl")));
+                cmd.args(["stop", "-m", "fast", "-t", "15", "-D"]).arg(pg_data(layout, &dir));
+                (cmd, 15)
+            }
+        };
+        hide_window(&mut cmd);
+        let out = ctx(cmd.stdin(Stdio::null()).output(), "No se pudo pedir el cierre")?;
+        // Si la orden falló no hay nada que esperar.
+        if out.status.success() {
+            wait_exit(self.children(s), Duration::from_secs(limit));
         }
         Ok(())
+    }
+
+    fn start_postgres(&mut self, layout: &Layout) -> Res {
+        let s = layout.settings();
+        require_free(s.postgres_port)?;
+        let dir = pick(layout, "pgsql", &postgres_marker(), None)?;
+        let datadir = pg_data(layout, &dir);
+        if !datadir.join("PG_VERSION").is_file() {
+            let mut cmd = Command::new(dir.join("bin").join(exe("initdb")));
+            cmd.arg("-D").arg(&datadir).args(["-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-locale"]);
+            hide_window(&mut cmd);
+            let out = ctx(cmd.output(), "No se pudo inicializar PostgreSQL")?;
+            if !out.status.success() {
+                return Err(format!("Falló initdb: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+        }
+        let mut cmd = Command::new(dir.join(postgres_marker()));
+        cmd.arg("-D").arg(&datadir).args(["-p", &s.postgres_port.to_string(), "-c", "listen_addresses=127.0.0.1"]);
+        if cfg!(not(windows)) {
+            cmd.arg("-k").arg(&datadir);
+        }
+        self.postgres.push(spawn(&mut cmd, &layout.logs().join("postgres.log"))?);
+        wait_ready(&mut self.postgres, s.postgres_port, "PostgreSQL")
     }
 
     fn start_nginx(&mut self, layout: &Layout) -> Res {
@@ -261,20 +319,24 @@ impl Manager {
 }
 
 /// El zip de PHP para Windows no trae php.ini: sin él faltan las extensiones que pide Laravel.
-fn ensure_php_ini(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_php_ini(dir: &Path) -> std::io::Result<()> {
     let (ini, base) = (dir.join("php.ini"), dir.join("php.ini-development"));
     if ini.exists() || !base.is_file() {
         return Ok(());
     }
     let mut text = fs::read_to_string(base)?;
     text.push_str(&format!("\n; Añadido por Rustagon\nextension_dir=\"{}\"\n", slashes(&dir.join("ext"))));
-    for name in ["curl", "fileinfo", "gd", "intl", "mbstring", "exif", "mysqli", "openssl", "pdo_mysql", "pdo_sqlite", "zip"] {
+    for name in ["curl", "fileinfo", "gd", "intl", "mbstring", "exif", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pgsql", "pdo_sqlite", "zip"] {
         // Solo las que existen como DLL (algunas vienen integradas según la versión).
         if dir.join("ext").join(format!("php_{name}.dll")).is_file() {
             text.push_str(&format!("extension={name}\n"));
         }
     }
     fs::write(ini, text)
+}
+
+fn pg_data(layout: &Layout, dir: &Path) -> PathBuf {
+    layout.data().join(dir.file_name().unwrap_or_default())
 }
 
 fn nginx_cmd(layout: &Layout, dir: &Path) -> Command {

@@ -22,16 +22,18 @@ struct Status {
     nginx: bool,
     php: bool,
     mysql: bool,
+    postgres: bool,
     nginx_versions: Vec<String>,
     php_versions: Vec<String>,
     mysql_versions: Vec<String>,
+    postgres_versions: Vec<String>,
     php_version: Option<String>,
     projects: Vec<Project>,
     http_port: u16,
     hosts_synced: bool,
 }
 
-const ALL: [Service; 3] = [Service::Php, Service::Nginx, Service::Mysql];
+const ALL: [Service; 4] = [Service::Php, Service::Nginx, Service::Mysql, Service::Postgres];
 
 fn domains(layout: &Layout) -> Vec<String> {
     projects::scan(layout).into_iter().map(|p| p.domain).collect()
@@ -60,9 +62,11 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
     let php_versions = l.versions("php", &services::php_marker());
     Ok(Status {
         root: l.root.display().to_string(),
-        nginx: m.running(Service::Nginx),
-        php: m.running(Service::Php),
-        mysql: m.running(Service::Mysql),
+        nginx: m.running(l, Service::Nginx),
+        php: m.running(l, Service::Php),
+        mysql: m.running(l, Service::Mysql),
+        postgres: m.running(l, Service::Postgres),
+        postgres_versions: l.versions("pgsql", &services::postgres_marker()),
         nginx_versions: l.versions("nginx", &services::nginx_marker()),
         mysql_versions: l.versions("mysql", &services::mysql_marker()),
         php_version: s.php_version.filter(|v| php_versions.contains(v)).or_else(|| php_versions.first().cloned()),
@@ -92,7 +96,7 @@ fn stop_all(app: State<'_, App>) -> Result<(), String> {
 #[tauri::command(async)]
 fn set_php(app: State<'_, App>, version: String) -> Result<(), String> {
     let mut m = app.services.lock().map_err(|e| e.to_string())?;
-    let was_on = m.running(Service::Php);
+    let was_on = m.running(&app.layout, Service::Php);
     m.stop(&app.layout, Service::Php)?;
     let mut s = app.layout.settings();
     s.php_version = Some(version);
@@ -128,6 +132,7 @@ fn read_log(app: State<'_, App>, name: String) -> Result<String, String> {
         "access" => "nginx-access.log",
         "php" => "php.log",
         "mysql" => "mysql-error.log",
+        "postgres" => "postgres.log",
         _ => return Err("Log desconocido".into()),
     };
     use std::io::{Read, Seek, SeekFrom};
@@ -162,10 +167,15 @@ fn terminal(app: State<'_, App>) -> Result<(), String> {
     let s = l.settings();
     let php = l.versions("php", &services::php_marker());
     if let Some(v) = s.php_version.filter(|v| php.contains(v)).or_else(|| php.first().cloned()) {
-        dirs.push(l.bin("php").join(v));
+        let dir = l.bin("php").join(v);
+        services::ensure_php_ini(&dir).map_err(|e| e.to_string())?;
+        dirs.push(dir);
     }
     if let Some(v) = l.versions("mysql", &services::mysql_marker()).first() {
         dirs.push(l.bin("mysql").join(v).join("bin"));
+    }
+    if let Some(v) = l.versions("pgsql", &services::postgres_marker()).first() {
+        dirs.push(l.bin("pgsql").join(v).join("bin"));
     }
     dirs.push(l.bin("composer"));
     if let Some(v) = l.versions("node", &rustagon_core::layout::exe("node")).first() {
@@ -214,6 +224,12 @@ fn main() {
             Ok(()) => 0,
             Err(_) => 1,
         });
+    }
+    // Lo usa el desinstalador para soltar los archivos antes de borrarlos.
+    if std::env::args().any(|a| a == "--stop") {
+        let mut m = Services::default();
+        let failed = ALL.iter().filter(|&&s| m.stop(&layout, s).is_err()).count();
+        std::process::exit(failed as i32);
     }
     let _ = layout.ensure();
 
