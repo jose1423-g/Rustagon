@@ -9,11 +9,14 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cargo test --workspace
       - run: cargo build --release -p rustagon
       - name: Descargar versiones
         shell: pwsh
+        env:
+          # Evita el límite de descargas anónimas de GitHub al usar Composer.
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: ./scripts/bundle.ps1
       - name: Crear instalador
         shell: pwsh

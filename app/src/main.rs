@@ -178,6 +178,7 @@ fn terminal(app: State<'_, App>) -> Result<(), String> {
         dirs.push(l.bin("pgsql").join(v).join("bin"));
     }
     dirs.push(l.bin("composer"));
+    dirs.push(l.bin("laravel"));
     if let Some(v) = l.versions("node", &rustagon_core::layout::exe("node")).first() {
         dirs.push(l.bin("node").join(v));
     }

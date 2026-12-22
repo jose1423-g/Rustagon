@@ -37,7 +37,7 @@ impl Layout {
     pub fn logs(&self) -> PathBuf { self.root.join("logs") }
 
     pub fn ensure(&self) -> io::Result<()> {
-        for dir in ["www", "bin/nginx", "bin/php", "bin/mysql", "bin/pgsql", "bin/composer", "bin/node", "data", "logs"] {
+        for dir in ["www", "bin/nginx", "bin/php", "bin/mysql", "bin/pgsql", "bin/composer", "bin/laravel", "bin/node", "data", "logs"] {
             fs::create_dir_all(self.root.join(dir))?;
         }
         Ok(())

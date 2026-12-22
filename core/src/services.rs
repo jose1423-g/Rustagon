@@ -326,7 +326,7 @@ pub fn ensure_php_ini(dir: &Path) -> std::io::Result<()> {
     }
     let mut text = fs::read_to_string(base)?;
     text.push_str(&format!("\n; Añadido por Rustagon\nextension_dir=\"{}\"\n", slashes(&dir.join("ext"))));
-    for name in ["curl", "fileinfo", "gd", "intl", "mbstring", "exif", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pgsql", "pdo_sqlite", "zip"] {
+    for name in ["curl", "fileinfo", "gd", "intl", "mbstring", "exif", "mysqli", "openssl", "pdo_mysql", "pdo_pgsql", "pgsql", "pdo_sqlite", "sqlite3", "zip"] {
         // Solo las que existen como DLL (algunas vienen integradas según la versión).
         if dir.join("ext").join(format!("php_{name}.dll")).is_file() {
             text.push_str(&format!("extension={name}\n"));

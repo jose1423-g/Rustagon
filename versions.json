@@ -23,5 +23,6 @@
     "sums": ["https://nodejs.org/dist/v24.24.0/SHASUMS256.txt"] },
   { "tool": "composer", "file": "composer.phar", "version": "2.11.4",
     "urls": ["https://getcomposer.org/download/2.11.4/composer.phar"],
-    "sums": ["https://getcomposer.org/download/2.11.4/composer.phar.sha256sum"] }
+    "sums": ["https://getcomposer.org/download/2.11.4/composer.phar.sha256sum"] },
+  { "tool": "laravel", "package": "laravel/installer", "version": "5.33.0" }
 ]

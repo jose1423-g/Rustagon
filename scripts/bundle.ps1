@@ -31,6 +31,7 @@ function Find-Sha256($Urls, [string]$Name) {
 }
 
 foreach ($item in (Get-Content (Join-Path $root 'versions.json') -Raw | ConvertFrom-Json)) {
+    if ($item.package) { continue }  # se instala con Composer más abajo
     $name = ($item.urls[0] -split '/')[-1]
     $file = Join-Path $cache $name
     Get-File $item.urls $file
@@ -68,6 +69,28 @@ Get-ChildItem $stage -Recurse -Filter '*.pdb' | Remove-Item -Force
 Set-Content (Join-Path $stage 'bin/composer/composer.bat') '@php "%~dp0composer.phar" %*' -Encoding ascii
 New-Item -ItemType Directory -Force (Join-Path $stage 'www'), (Join-Path $stage 'redist') | Out-Null
 Copy-Item (Join-Path $root 'versions.json') $stage
+
+# Instalador de Laravel (comando `laravel new`), usando el PHP y Composer recién descargados.
+$laravel = (Get-Content (Join-Path $root 'versions.json') -Raw | ConvertFrom-Json) | Where-Object { $_.tool -eq 'laravel' }
+$phpDirs = @(Get-ChildItem (Join-Path $stage 'bin/php') -Directory | Sort-Object Name)
+$newest = $phpDirs[-1].FullName
+$php = if ($env:RG_PHP) { $env:RG_PHP } else { Join-Path $newest 'php.exe' }
+$flags = @()
+if (-not $env:RG_PHP) {
+    $flags += '-d', "extension_dir=$(Join-Path $newest 'ext')"
+    foreach ($e in 'curl', 'fileinfo', 'mbstring', 'openssl', 'zip') { $flags += '-d', "extension=$e" }
+}
+$composer = Join-Path $stage 'bin/composer/composer.phar'
+$dir = Join-Path $stage 'bin/laravel'
+New-Item -ItemType Directory -Force $dir | Out-Null
+Set-Content (Join-Path $dir 'composer.json') '{}' -Encoding ascii
+# Resolver para el PHP más viejo incluido, así funciona con cualquiera del selector.
+$oldest = $phpDirs[0].Name -replace '^php-', ''
+& $php @flags $composer config platform.php $oldest "--working-dir=$dir"
+if ($LASTEXITCODE -ne 0) { throw 'Composer no pudo configurar Laravel' }
+& $php @flags $composer require "$($laravel.package):$($laravel.version)" "--working-dir=$dir" --no-interaction --no-progress
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar el instalador de Laravel' }
+Set-Content (Join-Path $dir 'laravel.bat') '@php "%~dp0vendor\laravel\installer\bin\laravel" %*' -Encoding ascii
 
 # PHP y MySQL necesitan el runtime de Visual C++.
 $vc = Join-Path $stage 'redist/vc_redist.x64.exe'
