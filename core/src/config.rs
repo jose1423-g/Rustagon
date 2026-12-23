@@ -22,6 +22,11 @@ fn server(port: u16, names: &str, root: &Path, default: bool) -> String {
             try_files $uri =404;
             fastcgi_pass php;
             fastcgi_index index.php;
+            # Laravel manda cookies y cabeceras Link largas; con los valores por defecto da 502.
+            fastcgi_buffer_size 64k;
+            fastcgi_buffers 16 32k;
+            fastcgi_busy_buffers_size 96k;
+            fastcgi_read_timeout 300s;
             fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
             fastcgi_param SCRIPT_NAME     $fastcgi_script_name;
             fastcgi_param DOCUMENT_ROOT   $document_root;

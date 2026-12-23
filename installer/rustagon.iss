@@ -1,7 +1,7 @@
 [Setup]
 AppId={{7E2C1B7A-5B0E-4B7E-9C57-8C0B5B0F3A21}
 AppName=Rustagon
-AppVersion=0.5.0
+AppVersion=0.6.0
 ChangesEnvironment=yes
 DefaultDirName={sd}\rustagon
 DisableDirPage=no
