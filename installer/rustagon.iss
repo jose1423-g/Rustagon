@@ -1,7 +1,8 @@
 [Setup]
 AppId={{7E2C1B7A-5B0E-4B7E-9C57-8C0B5B0F3A21}
 AppName=Rustagon
-AppVersion=0.2.0
+AppVersion=0.4.0
+ChangesEnvironment=yes
 DefaultDirName={sd}\rustagon
 DisableDirPage=no
 DefaultGroupName=Rustagon
@@ -33,12 +34,24 @@ Name: "{autodesktop}\Rustagon"; Filename: "{app}\rustagon.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\redist\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Instalando Visual C++..."
+; Windows preguntará a Rustagon (127.0.0.1) por todo lo que termine en .test
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-DnsClientNrptRule | Where-Object {{ $_.Namespace -contains '.test' } | Remove-DnsClientNrptRule -Force; Add-DnsClientNrptRule -Namespace '.test' -NameServers '127.0.0.1'; Clear-DnsClientCache"""; Flags: runhidden; StatusMsg: "Activando dominios .test..."
 ; PostgreSQL se niega a correr como administrador: se abre con el usuario normal.
 Filename: "{app}\rustagon.exe"; Description: "Abrir Rustagon"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM rustagon.exe"; Flags: runhidden; RunOnceId: "app"
 Filename: "{app}\rustagon.exe"; Parameters: "--stop"; Flags: runhidden; RunOnceId: "services"
+
+Filename: "{app}\rustagon.exe"; Parameters: "--unpath"; Flags: runhidden; RunOnceId: "path"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-DnsClientNrptRule | Where-Object {{ $_.Namespace -contains '.test' } | Remove-DnsClientNrptRule -Force"""; Flags: runhidden; RunOnceId: "nrpt"
+
+[UninstallDelete]
+; Solo los enlaces; no borra el contenido al que apuntan.
+Type: dirifempty; Name: "{app}\current\php"
+Type: dirifempty; Name: "{app}\current\node"
+Type: dirifempty; Name: "{app}\current\mysql"
+Type: dirifempty; Name: "{app}\current\pgsql"
 
 [Code]
 // Al actualizar, cerrar la app y los servicios para que no haya archivos en uso.

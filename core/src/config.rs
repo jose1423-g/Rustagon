@@ -49,7 +49,9 @@ pub fn nginx(layout: &Layout, s: &Settings, projects: &[Project], mime_types: &P
         .collect();
     let mut servers = server(s.http_port, "localhost", &layout.www(), true);
     for p in projects {
-        servers += &server(s.http_port, &p.domain, &p.docroot, false);
+        // El comodín cubre subdominios: cliente.proyecto.test
+        let names = format!("{d} *.{d}", d = p.domain);
+        servers += &server(s.http_port, &names, &p.docroot, false);
     }
     format!(
         r#"daemon off;

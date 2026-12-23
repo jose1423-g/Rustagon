@@ -1,4 +1,6 @@
 pub mod config;
+pub mod dns;
+pub mod global;
 pub mod hosts;
 pub mod layout;
 pub mod procs;

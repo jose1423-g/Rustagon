@@ -21,10 +21,12 @@
   <div class="title">
     <h2>Proyectos</h2>
     <div>
-      <button id="hosts" hidden>Registrar dominios .test</button>
+      <button id="domains" class="primary" hidden>Activar dominios .test</button>
+      <button id="hosts" hidden>Registrar en hosts</button>
       <button id="www">Abrir carpeta www</button>
     </div>
   </div>
+  <p id="dns-warning" hidden>El puerto 53 está ocupado: los subdominios no funcionarán. Cierra el otro programa (Herd, Acrylic u otro DNS) y reinicia Rustagon.</p>
   <ul id="projects"></ul>
 </section>
 <section>

@@ -224,6 +224,30 @@ impl Manager {
         wait_ready(&mut self.postgres, s.postgres_port, "PostgreSQL")
     }
 
+    /// Si cambiaron los proyectos, regenera la configuración y recarga sin cortar el servicio.
+    pub fn reload_nginx(&mut self, layout: &Layout) -> Res {
+        if !self.running(layout, Service::Nginx) {
+            return Ok(());
+        }
+        let dir = pick(layout, "nginx", &nginx_marker(), None)?;
+        let path = layout.data().join("nginx/conf/nginx.conf");
+        let conf = config::nginx(layout, &layout.settings(), &projects::scan(layout), &dir.join("conf/mime.types"));
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        if old == conf {
+            return Ok(());
+        }
+        ctx(fs::write(&path, &conf), "No se pudo escribir nginx.conf")?;
+        let mut cmd = nginx_cmd(layout, &dir);
+        cmd.args(["-s", "reload"]);
+        hide_window(&mut cmd);
+        let out = ctx(cmd.output(), "No se pudo recargar Nginx")?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let _ = fs::write(&path, old); // para reintentar en la siguiente consulta
+        Err(format!("Nginx no recargó: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+
     fn start_nginx(&mut self, layout: &Layout) -> Res {
         let s = layout.settings();
         require_free(s.http_port)?;

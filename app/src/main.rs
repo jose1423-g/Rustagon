@@ -3,7 +3,8 @@
 use rustagon_core::layout::Layout;
 use rustagon_core::projects::{self, Project};
 use rustagon_core::services::{self, Manager as Services, Service};
-use rustagon_core::{hide_window, hosts};
+use rustagon_core::{dns, global, hide_window, hosts};
+use std::net::ToSocketAddrs;
 use serde::Serialize;
 use std::process::Command;
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ use tauri::{AppHandle, Manager, State, WindowEvent};
 struct App {
     layout: Layout,
     services: Mutex<Services>,
+    dns_ok: bool,
 }
 
 #[derive(Serialize)]
@@ -31,6 +33,23 @@ struct Status {
     projects: Vec<Project>,
     http_port: u16,
     hosts_synced: bool,
+    dns_ok: bool,
+    domains_work: bool,
+}
+
+fn resolves_test() -> bool {
+    ("comprobar.rustagon.test", 80)
+        .to_socket_addrs()
+        .is_ok_and(|mut a| a.any(|a| a.ip().is_loopback()))
+}
+
+/// Solo en una instalación: enlaces "current" y PATH del usuario.
+fn make_global(layout: &Layout) {
+    if layout.root.join("versions.json").is_file() {
+        let _ = global::link_current(layout);
+        let layout = layout.clone();
+        std::thread::spawn(move || global::set_user_path(&layout, true));
+    }
 }
 
 const ALL: [Service; 4] = [Service::Php, Service::Nginx, Service::Mysql, Service::Postgres];
@@ -59,6 +78,8 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
     let s = l.settings();
     // Si hay un arranque en curso, esta consulta espera a que termine.
     let mut m = app.services.lock().map_err(|e| e.to_string())?;
+    // Si falla, se reintenta en la siguiente consulta.
+    let _ = m.reload_nginx(l);
     let php_versions = l.versions("php", &services::php_marker());
     Ok(Status {
         root: l.root.display().to_string(),
@@ -74,6 +95,8 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
         projects: projects::scan(l),
         http_port: s.http_port,
         hosts_synced: hosts::is_synced(&domains(l)),
+        dns_ok: app.dns_ok,
+        domains_work: app.dns_ok && resolves_test(),
     })
 }
 
@@ -101,6 +124,7 @@ fn set_php(app: State<'_, App>, version: String) -> Result<(), String> {
     let mut s = app.layout.settings();
     s.php_version = Some(version);
     app.layout.save_settings(&s).map_err(|e| e.to_string())?;
+    global::link_current(&app.layout).map_err(|e| e.to_string())?;
     if was_on {
         m.start(&app.layout, Service::Php)?;
     }
@@ -123,6 +147,20 @@ fn apply_hosts(app: State<'_, App>) -> Result<(), String> {
     hide_window(&mut cmd);
     let ok = cmd.status().map_err(|e| e.to_string())?.success();
     if ok { Ok(()) } else { Err("No se actualizó el archivo hosts (permiso denegado o bloqueado por el antivirus)".into()) }
+}
+
+/// Hace que Windows pregunte a Rustagon por los dominios .test (pide administrador).
+#[tauri::command(async)]
+fn enable_domains() -> Result<(), String> {
+    let inner = "Get-DnsClientNrptRule | Where-Object { $_.Namespace -contains ''.test'' } | Remove-DnsClientNrptRule -Force; Add-DnsClientNrptRule -Namespace ''.test'' -NameServers ''127.0.0.1''; Clear-DnsClientCache";
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $p = Start-Process powershell -ArgumentList '-NoProfile','-Command','\"{inner}\"' -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
+    );
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    hide_window(&mut cmd);
+    let ok = cmd.status().map_err(|e| e.to_string())?.success();
+    if ok { Ok(()) } else { Err("No se activaron los dominios .test (permiso denegado)".into()) }
 }
 
 #[tauri::command(async)]
@@ -226,6 +264,10 @@ fn main() {
             Err(_) => 1,
         });
     }
+    // El desinstalador quita las carpetas del PATH.
+    if std::env::args().any(|a| a == "--unpath") {
+        std::process::exit(global::set_user_path(&layout, false).is_err() as i32);
+    }
     // Lo usa el desinstalador para soltar los archivos antes de borrarlos.
     if std::env::args().any(|a| a == "--stop") {
         let mut m = Services::default();
@@ -236,8 +278,11 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .manage(App { layout, services: Mutex::default() })
-        .setup(|app| {
+        .setup(move |app| {
+            // Aquí ya es seguro que somos la única instancia abierta.
+            make_global(&layout);
+            let dns_ok = dns::serve("127.0.0.1:53").is_ok();
+            app.manage(App { layout, services: Mutex::default(), dns_ok });
             let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
             let menu = Menu::with_items(
                 app,
@@ -289,7 +334,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            status, toggle, start_all, stop_all, set_php, apply_hosts, read_log, open_project, open_www, terminal
+            status, toggle, start_all, stop_all, set_php, apply_hosts, enable_domains, read_log, open_project, open_www, terminal
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Rustagon");

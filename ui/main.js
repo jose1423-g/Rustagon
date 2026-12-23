@@ -62,7 +62,10 @@ async function refresh() {
           el("div", {}, el("strong", { textContent: p.name }), " ", el("small", { textContent: p.domain + port })),
           el("button", { textContent: "Abrir", onclick: () => run("open_project", { name: p.name }) })))
       : [el("li", { className: "empty", textContent: "Pon una carpeta dentro de www para verla aquí." })]));
-    $("hosts").hidden = s.hosts_synced;
+    $("domains").hidden = !s.dns_ok || s.domains_work;
+    // hosts queda solo como respaldo si no se pudo abrir el DNS.
+    $("hosts").hidden = s.dns_ok || s.hosts_synced;
+    $("dns-warning").hidden = s.dns_ok;
     $("root").textContent = s.root;
   }
   const log = await invoke("read_log", { name: $("log-name").value });
@@ -78,6 +81,7 @@ $("start-all").onclick = async () => {
 $("stop-all").onclick = () => run("stop_all");
 $("terminal").onclick = () => run("terminal");
 $("hosts").onclick = () => run("apply_hosts");
+$("domains").onclick = () => run("enable_domains");
 $("www").onclick = () => run("open_www");
 $("log-name").onchange = refresh;
 
