@@ -1,7 +1,7 @@
 [Setup]
 AppId={{7E2C1B7A-5B0E-4B7E-9C57-8C0B5B0F3A21}
 AppName=Rustagon
-AppVersion=0.6.0
+AppVersion=0.7.0
 ChangesEnvironment=yes
 DefaultDirName={sd}\rustagon
 DisableDirPage=no
@@ -52,6 +52,7 @@ Filename: "{app}\rustagon.exe"; Parameters: "--unpath"; Flags: runhidden; RunOnc
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-DnsClientNrptRule | Where-Object {{ $_.Namespace -contains '.test' } | Remove-DnsClientNrptRule -Force"""; Flags: runhidden; RunOnceId: "nrpt"
 
 [UninstallDelete]
+Type: files; Name: "{app}\terminal.cmd"
 ; Solo los enlaces; no borra el contenido al que apuntan.
 Type: dirifempty; Name: "{app}\current\php"
 Type: dirifempty; Name: "{app}\current\node"

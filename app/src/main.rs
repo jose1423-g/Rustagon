@@ -234,29 +234,23 @@ fn open_www(app: State<'_, App>) -> Result<(), String> {
     open::that(app.layout.www()).map_err(|e| e.to_string())
 }
 
-/// Terminal con PHP, Composer, Node y MySQL en el PATH.
+/// Abre una terminal en www igual a la que abrirías a mano: la lanza el Explorador,
+/// así hereda el entorno de Windows y no el de esta app.
 #[tauri::command(async)]
 fn terminal(app: State<'_, App>) -> Result<(), String> {
     let l = &app.layout;
     global::link_current(l).map_err(|e| e.to_string())?;
-    let mut dirs = global::path_entries(l);
-    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
-    let path = std::env::join_paths(dirs).map_err(|e| e.to_string())?;
-
     let mut cmd = if cfg!(windows) {
-        let mut c = Command::new("cmd");
-        c.arg("/K");
+        let script = l.root.join("terminal.cmd");
+        std::fs::write(&script, "@cd /d \"%~dp0www\"\r\n@cmd /K\r\n").map_err(|e| e.to_string())?;
+        let mut c = Command::new("explorer.exe");
+        c.arg(script);
         c
     } else {
-        Command::new("x-terminal-emulator")
+        let mut c = Command::new("x-terminal-emulator");
+        c.current_dir(l.www());
+        c
     };
-    cmd.env("PATH", path).current_dir(l.www());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
