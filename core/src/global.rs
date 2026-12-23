@@ -43,18 +43,19 @@ fn link(target: &Path, link: &Path) -> io::Result<()> {
 pub fn link_current(layout: &Layout) -> io::Result<()> {
     let current = layout.root.join("current");
     fs::create_dir_all(&current)?;
-    let chosen = layout.settings().php_version;
+    let s = layout.settings();
     let tools = [
-        ("php", services::php_marker()),
-        ("node", exe("node")),
-        ("mysql", services::mysql_marker()),
-        ("pgsql", services::postgres_marker()),
+        ("php", services::php_marker(), s.php_version),
+        ("node", exe("node"), s.node_version),
+        ("composer", "composer.phar".to_string(), s.composer_version),
+        ("mysql", services::mysql_marker(), None),
+        ("pgsql", services::postgres_marker(), None),
     ];
-    for (tool, marker) in tools {
+    for (tool, marker, chosen) in tools {
         let versions = layout.versions(tool, &marker);
         let version = chosen
             .as_ref()
-            .filter(|v| tool == "php" && versions.contains(v))
+            .filter(|v| versions.contains(v))
             .or_else(|| versions.first());
         if let Some(v) = version {
             let dir = layout.bin(tool).join(v);
@@ -72,7 +73,7 @@ pub fn path_entries(layout: &Layout) -> Vec<PathBuf> {
     vec![
         current.join("php"),
         current.join("node"),
-        layout.bin("composer"),
+        current.join("composer"),
         layout.bin("laravel"),
         current.join("mysql").join("bin"),
         current.join("pgsql").join("bin"),

@@ -30,11 +30,37 @@ struct Status {
     mysql_versions: Vec<String>,
     postgres_versions: Vec<String>,
     php_version: Option<String>,
+    node_versions: Vec<String>,
+    node_version: Option<String>,
+    composer_versions: Vec<String>,
+    composer_version: Option<String>,
     projects: Vec<Project>,
     http_port: u16,
     hosts_synced: bool,
     dns_ok: bool,
     domains_work: bool,
+}
+
+/// La versión elegida si sigue instalada; si no, la más nueva.
+fn active(chosen: Option<String>, versions: &[String]) -> Option<String> {
+    chosen.filter(|v| versions.contains(v)).or_else(|| versions.first().cloned())
+}
+
+/// PHP (FastCGI) solo lo usa Nginx, así que arranca y se detiene con él.
+fn set_service(m: &mut Services, layout: &Layout, service: Service, on: bool) -> Result<(), String> {
+    match (service, on) {
+        (Service::Nginx, true) => {
+            let php = m.start(layout, Service::Php);
+            m.start(layout, Service::Nginx)?;
+            php
+        }
+        (Service::Nginx, false) => {
+            m.stop(layout, Service::Nginx)?;
+            m.stop(layout, Service::Php)
+        }
+        (s, true) => m.start(layout, s),
+        (s, false) => m.stop(layout, s),
+    }
 }
 
 fn resolves_test() -> bool {
@@ -81,6 +107,8 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
     // Si falla, se reintenta en la siguiente consulta.
     let _ = m.reload_nginx(l);
     let php_versions = l.versions("php", &services::php_marker());
+    let node_versions = l.versions("node", &rustagon_core::layout::exe("node"));
+    let composer_versions = l.versions("composer", "composer.phar");
     Ok(Status {
         root: l.root.display().to_string(),
         nginx: m.running(l, Service::Nginx),
@@ -90,8 +118,12 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
         postgres_versions: l.versions("pgsql", &services::postgres_marker()),
         nginx_versions: l.versions("nginx", &services::nginx_marker()),
         mysql_versions: l.versions("mysql", &services::mysql_marker()),
-        php_version: s.php_version.filter(|v| php_versions.contains(v)).or_else(|| php_versions.first().cloned()),
+        php_version: active(s.php_version, &php_versions),
+        node_version: active(s.node_version, &node_versions),
+        composer_version: active(s.composer_version, &composer_versions),
         php_versions,
+        node_versions,
+        composer_versions,
         projects: projects::scan(l),
         http_port: s.http_port,
         hosts_synced: hosts::is_synced(&domains(l)),
@@ -103,7 +135,7 @@ fn status(app: State<'_, App>) -> Result<Status, String> {
 #[tauri::command(async)]
 fn toggle(app: State<'_, App>, service: Service, on: bool) -> Result<(), String> {
     let mut m = app.services.lock().map_err(|e| e.to_string())?;
-    if on { m.start(&app.layout, service) } else { m.stop(&app.layout, service) }
+    set_service(&mut m, &app.layout, service, on)
 }
 
 #[tauri::command(async)]
@@ -117,15 +149,20 @@ fn stop_all(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn set_php(app: State<'_, App>, version: String) -> Result<(), String> {
+fn set_version(app: State<'_, App>, tool: String, version: String) -> Result<(), String> {
     let mut m = app.services.lock().map_err(|e| e.to_string())?;
-    let was_on = m.running(&app.layout, Service::Php);
-    m.stop(&app.layout, Service::Php)?;
     let mut s = app.layout.settings();
-    s.php_version = Some(version);
+    match tool.as_str() {
+        "php" => s.php_version = Some(version),
+        "node" => s.node_version = Some(version),
+        "composer" => s.composer_version = Some(version),
+        _ => return Err("Programa desconocido".into()),
+    }
     app.layout.save_settings(&s).map_err(|e| e.to_string())?;
+    // Las terminales ven el cambio al instante a través de current\.
     global::link_current(&app.layout).map_err(|e| e.to_string())?;
-    if was_on {
+    if tool == "php" && m.running(&app.layout, Service::Nginx) {
+        m.stop(&app.layout, Service::Php)?;
         m.start(&app.layout, Service::Php)?;
     }
     Ok(())
@@ -201,25 +238,8 @@ fn open_www(app: State<'_, App>) -> Result<(), String> {
 #[tauri::command(async)]
 fn terminal(app: State<'_, App>) -> Result<(), String> {
     let l = &app.layout;
-    let mut dirs = Vec::new();
-    let s = l.settings();
-    let php = l.versions("php", &services::php_marker());
-    if let Some(v) = s.php_version.filter(|v| php.contains(v)).or_else(|| php.first().cloned()) {
-        let dir = l.bin("php").join(v);
-        services::ensure_php_ini(&dir).map_err(|e| e.to_string())?;
-        dirs.push(dir);
-    }
-    if let Some(v) = l.versions("mysql", &services::mysql_marker()).first() {
-        dirs.push(l.bin("mysql").join(v).join("bin"));
-    }
-    if let Some(v) = l.versions("pgsql", &services::postgres_marker()).first() {
-        dirs.push(l.bin("pgsql").join(v).join("bin"));
-    }
-    dirs.push(l.bin("composer"));
-    dirs.push(l.bin("laravel"));
-    if let Some(v) = l.versions("node", &rustagon_core::layout::exe("node")).first() {
-        dirs.push(l.bin("node").join(v));
-    }
+    global::link_current(l).map_err(|e| e.to_string())?;
+    let mut dirs = global::path_entries(l);
     dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
     let path = std::env::join_paths(dirs).map_err(|e| e.to_string())?;
 
@@ -334,7 +354,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            status, toggle, start_all, stop_all, set_php, apply_hosts, enable_domains, read_log, open_project, open_www, terminal
+            status, toggle, start_all, stop_all, set_version, apply_hosts, enable_domains, read_log, open_project, open_www, terminal
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Rustagon");

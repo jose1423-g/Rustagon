@@ -83,11 +83,14 @@ fn wait_exit(children: &mut Vec<Child>, limit: Duration) -> bool {
 }
 
 /// Espera a que el puerto responda y que el proceso siga vivo.
-fn wait_ready(children: &mut Vec<Child>, port: u16, name: &str) -> Res {
+fn wait_ready(children: &mut Vec<Child>, port: u16, name: &str, log: &Path) -> Res {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(20) {
+        // El código de salida ayuda cuando el programa no escribe nada (p. ej. falta una DLL).
+        let exit = children.iter_mut().find_map(|c| c.try_wait().ok().flatten());
         if !alive(children) {
-            return Err(format!("{name} se cerró al arrancar; revisa los logs"));
+            let code = exit.and_then(|s| s.code()).map(|c| format!(" (código 0x{:X})", c as u32)).unwrap_or_default();
+            return Err(format!("{name} se cerró al arrancar{code}\n{}", tail(log)));
         }
         if listening(port) {
             return Ok(());
@@ -95,7 +98,14 @@ fn wait_ready(children: &mut Vec<Child>, port: u16, name: &str) -> Res {
         sleep(Duration::from_millis(150));
     }
     kill_all(children);
-    Err(format!("{name} no respondió en el puerto {port}; revisa los logs"))
+    Err(format!("{name} no respondió en el puerto {port}\n{}", tail(log)))
+}
+
+/// Últimas líneas del log, para mostrarlas junto al error.
+fn tail(log: &Path) -> String {
+    let text = fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(6)..].join("\n")
 }
 
 fn spawn(cmd: &mut Command, log: &Path) -> Res<Child> {
@@ -221,7 +231,7 @@ impl Manager {
             cmd.arg("-k").arg(&datadir);
         }
         self.postgres.push(spawn(&mut cmd, &layout.logs().join("postgres.log"))?);
-        wait_ready(&mut self.postgres, s.postgres_port, "PostgreSQL")
+        wait_ready(&mut self.postgres, s.postgres_port, "PostgreSQL", &layout.logs().join("postgres.log"))
     }
 
     /// Si cambiaron los proyectos, regenera la configuración y recarga sin cortar el servicio.
@@ -260,7 +270,7 @@ impl Manager {
         ctx(fs::write(prefix.join("conf/nginx.conf"), conf), "No se pudo escribir nginx.conf")?;
         let child = spawn(&mut nginx_cmd(layout, &dir), &layout.logs().join("nginx-error.log"))?;
         self.nginx.push(child);
-        wait_ready(&mut self.nginx, s.http_port, "Nginx")
+        wait_ready(&mut self.nginx, s.http_port, "Nginx", &layout.logs().join("nginx-error.log"))
     }
 
     fn start_php(&mut self, layout: &Layout) -> Res {
@@ -290,7 +300,7 @@ impl Manager {
             }
         }
         for &p in &ports {
-            wait_ready(&mut self.php, p, "PHP")?;
+            wait_ready(&mut self.php, p, "PHP", &layout.logs().join("php.log"))?;
         }
         Ok(())
     }
@@ -338,7 +348,7 @@ impl Manager {
             cmd.arg("--console");
         }
         self.mysql.push(spawn(&mut cmd, &layout.logs().join("mysql-error.log"))?);
-        wait_ready(&mut self.mysql, s.mysql_port, "MySQL")
+        wait_ready(&mut self.mysql, s.mysql_port, "MySQL", &layout.logs().join("mysql-error.log"))
     }
 }
 

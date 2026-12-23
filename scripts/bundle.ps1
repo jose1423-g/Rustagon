@@ -33,7 +33,8 @@ function Find-Sha256($Urls, [string]$Name) {
 foreach ($item in (Get-Content (Join-Path $root 'versions.json') -Raw | ConvertFrom-Json)) {
     if ($item.package) { continue }  # se instala con Composer más abajo
     $name = ($item.urls[0] -split '/')[-1]
-    $file = Join-Path $cache $name
+    # Con prefijo: dos versiones de Composer se llaman igual.
+    $file = Join-Path $cache "$($item.folder)-$name"
     Get-File $item.urls $file
 
     if ($item.md5) {
@@ -47,7 +48,10 @@ foreach ($item in (Get-Content (Join-Path $root 'versions.json') -Raw | ConvertF
     $bin = Join-Path $stage "bin/$($item.tool)"
     New-Item -ItemType Directory -Force $bin | Out-Null
     if ($item.file) {
-        Copy-Item $file (Join-Path $bin $item.file)
+        $dest = Join-Path $bin $item.folder
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        Copy-Item $file (Join-Path $dest $item.file)
+        Set-Content (Join-Path $dest 'composer.bat') '@php "%~dp0composer.phar" %*' -Encoding ascii
         continue
     }
     $tmp = Join-Path $cache "x-$($item.folder)"
@@ -66,7 +70,6 @@ $junk = 'bin/pgsql/*/pgAdmin 4', 'bin/pgsql/*/StackBuilder', 'bin/pgsql/*/doc', 
 foreach ($j in $junk) { Get-Item (Join-Path $stage $j) -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force }
 Get-ChildItem $stage -Recurse -Filter '*.pdb' | Remove-Item -Force
 
-Set-Content (Join-Path $stage 'bin/composer/composer.bat') '@php "%~dp0composer.phar" %*' -Encoding ascii
 New-Item -ItemType Directory -Force (Join-Path $stage 'www'), (Join-Path $stage 'redist') | Out-Null
 Copy-Item (Join-Path $root 'versions.json') $stage
 
@@ -80,7 +83,8 @@ if (-not $env:RG_PHP) {
     $flags += '-d', "extension_dir=$(Join-Path $newest 'ext')"
     foreach ($e in 'curl', 'fileinfo', 'mbstring', 'openssl', 'zip') { $flags += '-d', "extension=$e" }
 }
-$composer = Join-Path $stage 'bin/composer/composer.phar'
+$composer = @(Get-ChildItem (Join-Path $stage 'bin/composer') -Directory | Sort-Object { [version]($_.Name -replace '^composer-', '') })[-1].FullName
+$composer = Join-Path $composer 'composer.phar'
 $dir = Join-Path $stage 'bin/laravel'
 New-Item -ItemType Directory -Force $dir | Out-Null
 Set-Content (Join-Path $dir 'composer.json') '{}' -Encoding ascii

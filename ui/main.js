@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const NAMES = { nginx: "Nginx", php: "PHP", mysql: "MySQL", postgres: "PostgreSQL" };
+const NAMES = { nginx: "Nginx", mysql: "MySQL", postgres: "PostgreSQL" };
 let busy = false;
 let last = "";
 
@@ -32,20 +32,24 @@ function serviceRow(key, s) {
   const on = s[key];
   const versions = s[key + "_versions"];
   const name = el("div", { className: "name" }, el("span", { className: on ? "dot on" : "dot" }), el("strong", { textContent: NAMES[key] }));
-  let version;
-  if (key === "php" && versions.length > 1) {
-    version = el("select", { onchange: (e) => run("set_php", { version: e.target.value }) },
-      ...versions.map((v) => el("option", { value: v, textContent: v, selected: v === s.php_version })));
-  } else {
-    const current = key === "php" ? s.php_version : versions[0];
-    version = el("small", { textContent: current || "no instalado" });
-  }
+  let info = versions[0] || "no instalado";
+  if (key === "nginx" && on) info += s.php ? " · con PHP" : " · PHP no arrancó";
   const button = el("button", {
     textContent: on ? "Detener" : "Iniciar",
     disabled: !versions.length,
     onclick: () => run("toggle", { service: key, on: !on }),
   });
-  return el("div", { className: "row" }, name, version, button);
+  return el("div", { className: "row" }, name, el("small", { textContent: info }), button);
+}
+
+// PHP, Composer y Node son comandos: solo se elige la versión.
+function versionRow(tool, label, s) {
+  const versions = s[tool + "_versions"];
+  const select = el("select", {
+    disabled: !versions.length,
+    onchange: (e) => run("set_version", { tool, version: e.target.value }),
+  }, ...versions.map((v) => el("option", { value: v, textContent: v, selected: v === s[tool + "_version"] })));
+  return el("div", { className: "row" }, el("strong", { textContent: label }), versions.length ? select : el("small", { textContent: "no instalado" }));
 }
 
 async function refresh() {
@@ -56,6 +60,7 @@ async function refresh() {
   if (snapshot !== last) {
     last = snapshot;
     $("services").replaceChildren(...Object.keys(NAMES).map((k) => serviceRow(k, s)));
+    $("versions").replaceChildren(versionRow("php", "PHP", s), versionRow("composer", "Composer", s), versionRow("node", "Node", s));
     const port = s.http_port === 80 ? "" : `:${s.http_port}`;
     $("projects").replaceChildren(...(s.projects.length
       ? s.projects.map((p) => el("li", {},

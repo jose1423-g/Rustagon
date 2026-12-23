@@ -1,7 +1,7 @@
 [Setup]
 AppId={{7E2C1B7A-5B0E-4B7E-9C57-8C0B5B0F3A21}
 AppName=Rustagon
-AppVersion=0.4.0
+AppVersion=0.5.0
 ChangesEnvironment=yes
 DefaultDirName={sd}\rustagon
 DisableDirPage=no
@@ -23,6 +23,11 @@ Name: desktopicon; Description: "Crear icono en el escritorio"
 [Dirs]
 ; MySQL, PostgreSQL y la app escriben aquí sin ser administrador.
 Name: "{app}"; Permissions: users-modify
+
+[InstallDelete]
+; Ubicación anterior de Composer
+Type: files; Name: "{app}\bin\composer\composer.phar"
+Type: files; Name: "{app}\bin\composer\composer.bat"
 
 [Files]
 Source: "..\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -50,6 +55,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 ; Solo los enlaces; no borra el contenido al que apuntan.
 Type: dirifempty; Name: "{app}\current\php"
 Type: dirifempty; Name: "{app}\current\node"
+Type: dirifempty; Name: "{app}\current\composer"
 Type: dirifempty; Name: "{app}\current\mysql"
 Type: dirifempty; Name: "{app}\current\pgsql"
 

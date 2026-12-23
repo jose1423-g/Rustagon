@@ -21,8 +21,14 @@
   { "tool": "node", "folder": "node-24.24.0",
     "urls": ["https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip"],
     "sums": ["https://nodejs.org/dist/v24.24.0/SHASUMS256.txt"] },
-  { "tool": "composer", "file": "composer.phar", "version": "2.11.4",
+  { "tool": "composer", "folder": "composer-2.11.4", "file": "composer.phar",
     "urls": ["https://getcomposer.org/download/2.11.4/composer.phar"],
     "sums": ["https://getcomposer.org/download/2.11.4/composer.phar.sha256sum"] },
+  { "tool": "composer", "folder": "composer-2.2.34", "file": "composer.phar",
+    "urls": ["https://getcomposer.org/download/2.2.34/composer.phar"],
+    "sums": ["https://getcomposer.org/download/2.2.34/composer.phar.sha256sum"] },
+  { "tool": "node", "folder": "node-22.24.0",
+    "urls": ["https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip"],
+    "sums": ["https://nodejs.org/dist/v22.24.0/SHASUMS256.txt"] },
   { "tool": "laravel", "package": "laravel/installer", "version": "5.33.0" }
 ]

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 pub struct Settings {
     pub php_version: Option<String>,
+    pub node_version: Option<String>,
+    pub composer_version: Option<String>,
     pub http_port: u16,
     pub mysql_port: u16,
     pub postgres_port: u16,
@@ -17,7 +19,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { php_version: None, http_port: 80, mysql_port: 3306, postgres_port: 5432, php_port: 9100, php_workers: 4 }
+        Self { php_version: None, node_version: None, composer_version: None, http_port: 80, mysql_port: 3306, postgres_port: 5432, php_port: 9100, php_workers: 4 }
     }
 }
 
